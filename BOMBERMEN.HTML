@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bomberman Modern — 1 jogador vs IA</title>
+<style>
+  :root{
+    --bg:#0b1220;
+    --panel:#0f1b2a;
+    --accent:#ffd86b;
+    --soft:#9fd7ff;
+    --tile-size:48px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial;background:linear-gradient(180deg,#07101b,#0b1220);color:#eef;display:flex;align-items:center;justify-content:center}
+  .wrap{width:min(980px,96vw);margin:18px auto}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  h1{font-size:20px;margin:0}
+  .board{
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.08));
+    border-radius:12px;padding:12px;box-shadow:0 20px 60px rgba(0,0,0,0.6);
+    display:flex;gap:12px;
+  }
+  canvas{background:linear-gradient(180deg,#0b2436,#0b1b2b);border-radius:8px;display:block}
+  .sidebar{
+    width:260px;padding:12px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.08));
+  }
+  .hud{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+  .hud .row{display:flex;justify-content:space-between;align-items:center}
+  .controls{display:flex;gap:8px;margin-top:8px}
+  button{background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(0,0,0,0.06));border:1px solid rgba(255,255,255,0.06);color:#fff;padding:8px 10px;border-radius:8px;cursor:pointer}
+  .small{font-size:13px;padding:6px 8px}
+  .muted{opacity:0.6}
+  .legend{font-size:13px;line-height:1.4;color:#cfe8ff}
+  .footer{margin-top:10px;font-size:12px;color:rgba(255,255,255,0.6)}
+  /* overlays */
+  .overlay{
+    position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.6);z-index:80;backdrop-filter:blur(2px)
+  }
+  .panel{background:linear-gradient(180deg,#102033,#071225);padding:18px;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,0.6);width:min(560px,92vw);color:#e6f6ff}
+  .panel h2{margin:0 0 8px 0}
+  .muted-text{color:rgba(255,255,255,0.65)}
+  @media (max-width:900px){
+    .board{flex-direction:column}
+    .sidebar{width:100%}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Bomberman Modern — 1 jogador vs IA</h1>
+      <div class="muted-text">Setas = mover • Espaço = bomba • P = pausar</div>
+    </header>
+
+    <div class="board" role="application" aria-label="Campo de jogo">
+      <canvas id="game" width="672" height="672"></canvas>
+
+      <aside class="sidebar">
+        <div class="hud">
+          <div class="row"><div>Jogador</div><div id="lblPlayerLives">❤ x3</div></div>
+          <div class="row"><div>Pontuação</div><div id="lblScore">0</div></div>
+          <div class="row"><div>Bombas</div><div id="lblBombs">1</div></div>
+          <div class="row"><div>Alcance</div><div id="lblRange">1</div></div>
+        </div>
+
+        <div class="controls">
+          <button id="btnStart">Iniciar</button>
+          <button id="btnPause" class="small">Pausar</button>
+          <button id="btnReset" class="small">Reset</button>
+          <button id="btnMute" class="small">Som: On</button>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div class="legend">
+          <strong>Objetivo:</strong>
+          <div>Sobreviva, derrote inimigos e destrua blocos para encontrar power-ups.</div>
+          <ul>
+            <li>Blocos sólidos: não destrutíveis</li>
+            <li>Blocos quebráveis: explodidos pelas bombas</li>
+            <li>Power-ups: +bomba, +alcance, velocidade</li>
+          </ul>
+        </div>
+
+        <div class="footer">Feito em HTML/CSS/JS — Protótipo moderno</div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- overlay screens -->
+  <div id="overlayStart" class="overlay">
+    <div class="panel">
+      <h2>Bomberman Modern</h2>
+      <p class="muted-text">1 jogador contra inimigos controlados por IA. Mova-se pelo mapa, plante bombas, colete power-ups e elimine os inimigos.</p>
+      <p><strong>Controles:</strong> Setas = mover / Espaço = plantar bomba / P = pausar</p>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="overlayStartBtn">Jogar</button>
+        <button id="overlayStart2Btn" class="small">Jogar (mais inimigos)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlayEnd" class="overlay" style="display:none">
+    <div class="panel">
+      <h2 id="endTitle">Fim</h2>
+      <p id="endText" class="muted-text"></p>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="endRestart">Reiniciar</button>
+        <button id="endMenu" class="small">Voltar ao menu</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* Bomberman Modern — 1 jogador vs IA
+   - Grid 14x14 (ajustável)
+   - Player can move, plant bombs.
+   - Bombs explode after timer; explosion propagates in cardinal directions with range.
+   - Destructible blocks can spawn power-ups.
+   - Enemies have simple AI: random walk with occasional chase.
+   - Power-ups: extraBomb, rangeUp, speedUp.
+   - Sounds via WebAudio (synth) with mute toggle.
+*/
+
+/* ----------------- Config ----------------- */
+const TILE = 48;             // px tile size
+const COLS = 14;             // grid columns
+const ROWS = 14;             // grid rows
+const CANVAS_SIZE = TILE * COLS;
+const BOMB_TIMER = 1800;     // ms to explode
+const EXPLOSION_TIME = 420;  // ms visible
+const PLAYER_BASE_SPEED = 160; // px/sec
+const ENEMY_BASE_SPEED = 100;  // px/sec
+const INITIAL_BOMBS = 1;
+const POWERUP_RATE = 0.22;   // chance a destroyed block spawns powerup
+
+/* ----------------- Globals & State ----------------- */
+const canvas = document.getElementById('game');
+canvas.width = CANVAS_SIZE; canvas.height = CANVAS_SIZE;
+const ctx = canvas.getContext('2d');
+
+let audioCtx = null, masterGain = null;
+let muted = false;
+let gameLoopId = null;
+let lastTime = 0;
+let running = false;
+let paused = false;
+
+const lblScore = document.getElementById('lblScore');
+const lblPlayerLives = document.getElementById('lblPlayerLives');
+const lblBombs = document.getElementById('lblBombs');
+const lblRange = document.getElementById('lblRange');
+
+const overlayStart = document.getElementById('overlayStart');
+const overlayStartBtn = document.getElementById('overlayStartBtn');
+const overlayStart2Btn = document.getElementById('overlayStart2Btn');
+const overlayEnd = document.getElementById('overlayEnd');
+const endTitle = document.getElementById('endTitle');
+const endText = document.getElementById('endText');
+const endRestart = document.getElementById('endRestart');
+const endMenu = document.getElementById('endMenu');
+const btnStart = document.getElementById('btnStart');
+const btnPause = document.getElementById('btnPause');
+const btnReset = document.getElementById('btnReset');
+const btnMute = document.getElementById('btnMute');
+
+let map = [];           // grid: 0 empty, 1 solid, 2 destructible, 3 powerup
+let powerups = {};      // key "r,c" => {type}
+let bombs = [];         // active bombs
+let explosions = [];    // active explosions
+let enemies = [];       // enemies list
+let score = 0;
+let player = null;
+let maxEnemies = 3;
+
+/* ----------------- Utilities ----------------- */
+function initAudio(){
+  if(audioCtx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if(!AC) return;
+  audioCtx = new AC();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.15;
+  masterGain.connect(audioCtx.destination);
+}
+function playSfx(freq=440, time=0.08, type='sine', vol=0.08){
+  if(muted) return;
+  if(!audioCtx) initAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.value = 0.001;
+  o.connect(g); g.connect(masterGain);
+  const now = audioCtx.currentTime;
+  g.gain.linearRampToValueAtTime(vol, now + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + time + 0.02);
+  o.start(now);
+  o.stop(now + time + 0.03);
+}
+
+/* ----------------- Map Generation ----------------- */
+function generateMap(){
+  map = [];
+  powerups = {};
+  // Initialize empty grid
+  for(let r=0;r<ROWS;r++){
+    map[r] = [];
+    for(let c=0;c<COLS;c++) map[r][c] = 0;
+  }
+  // Place solid indestructible blocks in a checkerboard (like classic bomberman)
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      if(r===0 || c===0 || r===ROWS-1 || c===COLS-1){
+        map[r][c] = 1; // border walls
+      } else if(r%2===0 && c%2===0){
+        map[r][c] = 1; // inner solid blocks
+      } else {
+        map[r][c] = 0; // free or destructible
+      }
+    }
+  }
+  // Place destructible blocks randomly but keep starting safe zones for player and enemies
+  const safeStarts = [[1,1],[1,2],[2,1],[ROWS-2,COLS-2],[ROWS-2,COLS-3],[ROWS-3,COLS-2]];
+  for(let r=1;r<ROWS-1;r++){
+    for(let c=1;c<COLS-1;c++){
+      if(map[r][c]===0){
+        // skip safe starts
+        if(safeStarts.some(s => s[0]===r && s[1]===c)) continue;
+        // fill destructible with ~60% chance
+        if(Math.random() < 0.62) map[r][c] = 2; // destructible
+      }
+    }
+  }
+}
+
+/* ----------------- Entities ----------------- */
+function newPlayer(){
+  // position at (1,1) tile center
+  const p = {
+    r:1, c:1,
+    x: (1+0.5)*TILE, y: (1+0.5)*TILE,
+    w: TILE*0.6, h: TILE*0.6,
+    speed: PLAYER_BASE_SPEED,
+    bombs: INITIAL_BOMBS,
+    range: 1,
+    alive: true,
+    lives: 3,
+    moving: {left:false,right:false,up:false,down:false},
+    moveTarget: null,
+    lastMoveDir: [0,0]
+  };
+  return p;
+}
+
+function spawnEnemies(n){
+  enemies = [];
+  const positions = [];
+  // spawn at opposite corner(s)
+  positions.push({r: ROWS-2, c: COLS-2});
+  positions.push({r: ROWS-2, c: 1});
+  positions.push({r: 1, c: COLS-2});
+  for(let i=0;i<n && i<positions.length;i++){
+    const pos = positions[i];
+    if(map[pos.r][pos.c] === 2) map[pos.r][pos.c]=0;
+    enemies.push({
+      r: pos.r, c: pos.c,
+      x: (pos.c+0.5)*TILE, y: (pos.r+0.5)*TILE,
+      w: TILE*0.6, h: TILE*0.6,
+      speed: ENEMY_BASE_SPEED,
+      state:'roam', // roam or chase
+      dir: [0,0],
+      moveCooldown: 0
+    });
+  }
+}
+
+/* ----------------- Grid Helpers ----------------- */
+function tileCenter(r,c){ return {x:(c+0.5)*TILE, y:(r+0.5)*TILE}; }
+function inGrid(r,c){ return r>=0 && r<ROWS && c>=0 && c<COLS; }
+function isWalkable(r,c){
+  if(!inGrid(r,c)) return false;
+  return map[r][c] === 0 || map[r][c] === 3; // empty or powerup
+}
+function worldToTile(x,y){
+  const c = Math.floor(x / TILE);
+  const r = Math.floor(y / TILE);
+  return {r,c};
+}
+
+/* ----------------- Bombs & Explosions ----------------- */
+function plantBomb(owner, r, c, range){
+  // limit bombs per owner
+  if(owner.bombs <= 0) return;
+  // can't plant on existing bomb
+  if(bombs.some(b => b.r===r && b.c===c)) return;
+  owner.bombs -= 1;
+  const bomb = {
+    r,c,
+    x: (c+0.5)*TILE, y: (r+0.5)*TILE,
+    plantedAt: performance.now(),
+    explodesAt: performance.now() + BOMB_TIMER,
+    owner,
+    range,
+    exploded:false
+  };
+  bombs.push(bomb);
+  playSfx(220,0.08,'square',0.06);
+}
+
+function explodeBomb(bomb){
+  if(bomb.exploded) return;
+  bomb.exploded = true;
+  // free owner's bomb count
+  if(bomb.owner) bomb.owner.bombs = Math.min(bomb.owner.bombs + 1, 9);
+
+  const cx = bomb.c, cr = bomb.r;
+  const blast = [{r:cr,c:cx}]; // center
+  // propagate in 4 directions
+  const dirs = [[0,1],[0,-1],[1,0],[-1,0]];
+  dirs.forEach(d => {
+    for(let step=1; step<=bomb.range; step++){
+      const nr = cr + d[1]*step;
+      const nc = cx + d[0]*step;
+      if(!inGrid(nr,nc)) break;
+      if(map[nr][nc] === 1){
+        // solid wall stops blast
+        break;
+      }
+      blast.push({r:nr,c:nc});
+      if(map[nr][nc] === 2){
+        // destructible block stops blast after destroying
+        break;
+      }
+    }
+  });
+
+  const exp = {cells: blast, start: performance.now(), end: performance.now() + EXPLOSION_TIME};
+  explosions.push(exp);
+  playSfx(120,0.18,'sawtooth',0.12);
+
+  // apply effects: destroy destructible blocks and collect powerups
+  blast.forEach(cell => {
+    const rr = cell.r, cc = cell.c;
+    if(map[rr][cc] === 2){
+      // destroy block
+      map[rr][cc] = 0;
+      score += 5;
+      // spawn powerup with chance
+      if(Math.random() < POWERUP_RATE){
+        const types = ['bomb','range','speed'];
+        const t = types[Math.floor(Math.random()*types.length)];
+        powerups[`${rr},${cc}`] = {type:t};
+        map[rr][cc] = 3;
+      }
+    }
+    // remove bombs in blast (chain reaction)
+    bombs.forEach(b => {
+      if(!b.exploded && b.r === rr && b.c === cc){
+        // immediate explode
+        b.explodesAt = performance.now() - 10;
+      }
+    });
+  });
+
+  // damage player or enemies in blast
+  setTimeout(() => {
+    // after tiny delay so explosions overlap correctly
+    // player
+    const pTile = worldToTile(player.x, player.y);
+    if(expl.cellsSome ? false : false); // placeholder
+  }, 30);
+}
+
+/* ----------------- Game State & Logic ----------------- */
+function resetGame(extraEnemies = 0){
+  generateMap();
+  bombs = [];
+  explosions = [];
+  score = 0;
+  player = newPlayer();
+  // ensure starting tiles are free
+  map[1][1] = 0; map[1][2] = 0; map[2][1] = 0;
+  // spawn enemies
+  maxEnemies = 2 + extraEnemies;
+  spawnEnemies(maxEnemies);
+  // UI
+  updateHUD();
+}
+
+function updateHUD(){
+  lblScore.textContent = Math.floor(score);
+  lblPlayerLives.textContent = '❤ x' + player.lives;
+  lblBombs.textContent = player.bombs;
+  lblRange.textContent = player.range;
+}
+
+/* ----------------- Input ----------------- */
+const keys = {};
+window.addEventListener('keydown', (e) => {
+  if(e.code === 'KeyP'){ togglePause(); return; }
+  keys[e.code] = true;
+  // prevent page scrolling on arrows/space
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+canvas.addEventListener('mousedown', (e) => {
+  // plant bomb at player's current tile on click/tap
+  const t = worldToTile(player.x, player.y);
+  plantBomb(player, t.r, t.c, player.range);
+});
+
+/* ----------------- Movement Helpers ----------------- */
+function tryMoveEntity(entity, dt){
+  // Input for player
+  if(entity === player){
+    // Determine direction from keys
+    let dx=0, dy=0;
+    if(keys['ArrowLeft'] || keys['KeyA']) dx = -1;
+    if(keys['ArrowRight'] || keys['KeyD']) dx = 1;
+    if(keys['ArrowUp'] || keys['KeyW']) dy = -1;
+    if(keys['ArrowDown'] || keys['KeyS']) dy = 1;
+    // normalize
+    if(dx !==0 && dy !==0){ dx *= 0.7071; dy *= 0.7071; }
+    const sp = entity.speed;
+    entity.x += dx * sp * dt;
+    entity.y += dy * sp * dt;
+    // clamp inside play area
+    entity.x = Math.max(entity.w/2, Math.min((COLS*TILE) - entity.w/2, entity.x));
+    entity.y = Math.max(entity.h/2, Math.min((ROWS*TILE) - entity.h/2, entity.y));
+    // collision with walls/blocks: simple tile-based correction
+    const t = worldToTile(entity.x, entity.y);
+    // if centered in non-walkable tile, nudge out to nearest walkable tile
+    if(!isWalkable(t.r, t.c)){
+      // try small offsets to find nearby walkable
+      const choices = [[0,1],[0,-1],[1,0],[-1,0]];
+      for(let d of choices){
+        const nr = t.r + d[0], nc = t.c + d[1];
+        if(inGrid(nr,nc) && isWalkable(nr,nc)){
+          const center = tileCenter(nr,nc);
+          entity.x = center.x; entity.y = center.y;
+          break;
+        }
+      }
+    }
+  } else {
+    // simple enemy movement: random walk with collision avoidance
+    const e = entity;
+    e.moveCooldown -= dt;
+    if(e.moveCooldown <= 0){
+      // choose new dir
+      // occasionally chase player if nearby
+      const pr = Math.floor(player.y / TILE), pc = Math.floor(player.x / TILE);
+      const er = e.r, ec = e.c;
+      const dist = Math.hypot(pr-er, pc-ec);
+      if(dist < 4 && Math.random() < 0.6){
+        // basic chase: move towards player preferred axis
+        const dr = pr - er, dc = pc - ec;
+        if(Math.abs(dc) > Math.abs(dr)){
+          e.dir = [dc>0?1:-1, 0];
+        } else {
+          e.dir = [0, dr>0?1:-1];
+        }
+      } else {
+        // random
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+        e.dir = dirs[Math.floor(Math.random()*dirs.length)];
+      }
+      e.moveCooldown = 0.6 + Math.random()*0.8; // seconds until next direction change
+    }
+    // move continuous
+    const mx = e.dir[0], my = e.dir[1];
+    e.x += mx * e.speed * dt;
+    e.y += my * e.speed * dt;
+    // clamp
+    e.x = Math.max(e.w/2, Math.min((COLS*TILE)-e.w/2, e.x));
+    e.y = Math.max(e.h/2, Math.min((ROWS*TILE)-e.h/2, e.y));
+    // update tile coords
+    e.r = Math.floor(e.y / TILE);
+    e.c = Math.floor(e.x / TILE);
+    // avoid indestructible or destructible tiles if collided - bounce back
+    if(!isWalkable(e.r, e.c)){
+      // move back and flip direction
+      e.x -= mx * e.speed * dt * 1.4;
+      e.y -= my * e.speed * dt * 1.4;
+      // pick different dir next tick
+      e.moveCooldown = 0.05;
+    }
+  }
+}
+
+/* ----------------- Collisions: Player / Enemies / Explosions ----------------- */
+function checkExplosionDamage(){
+  const now = performance.now();
+  explosions.forEach(exp => {
+    const aliveCells = exp.cells;
+    // player
+    const pr = Math.floor(player.y / TILE);
+    const pc = Math.floor(player.x / TILE);
+    if(aliveCells.some(cell => cell.r === pr && cell.c === pc)){
+      // player hit
+      if(player.alive){
+        player.lives -= 1;
+        player.alive = false;
+        playSfx(120,0.2,'sawtooth',0.18);
+        setTimeout(() => {
+          if(player.lives > 0){
+            // respawn at start
+            player.x = (1+0.5)*TILE; player.y = (1+0.5)*TILE; player.alive = true;
+          } else {
+            gameOver(false);
+          }
+        }, 600);
+      }
+    }
+    // enemies
+    for(let i = enemies.length-1; i>=0; i--){
+      const e = enemies[i];
+      const er = Math.floor(e.y / TILE), ec = Math.floor(e.x / TILE);
+      if(aliveCells.some(cell => cell.r === er && cell.c === ec)){
+        // enemy eliminated
+        enemies.splice(i,1);
+        score += 30;
+        playSfx(900,0.08,'sine',0.12);
+      }
+    }
+  });
+}
+
+/* ----------------- Updates ----------------- */
+function update(dt){
+  // bombs timer
+  const now = performance.now();
+  for(let i=bombs.length-1;i>=0;i--){
+    const b = bombs[i];
+    if(now >= b.explodesAt){
+      explodeBomb(b);
+      bombs.splice(i,1);
+    }
+  }
+  // remove expired explosions
+  for(let i=explosions.length-1;i>=0;i--){
+    if(now >= explosions[i].end){
+      explosions.splice(i,1);
+    }
+  }
+
+  // player controls & movement
+  if(player.alive){
+    // plant bomb if space pressed (edge detect)
+    if(keys['Space'] && !keys._spaceDown){
+      keys._spaceDown = true;
+      const tile = worldToTile(player.x, player.y);
+      plantBomb(player, tile.r, tile.c, player.range);
+    } else if(!keys['Space']){
+      keys._spaceDown = false;
+    }
+    tryMoveEntity(player, dt);
+  }
+
+  // enemies movement
+  enemies.forEach(e => tryMoveEntity(e, dt));
+
+  // pick powerups (if player steps on them)
+  const pr = Math.floor(player.y / TILE), pc = Math.floor(player.x / TILE);
+  if(map[pr][pc] === 3){
+    const key = `${pr},${pc}`;
+    if(powerups[key]){
+      const pu = powerups[key];
+      if(pu.type === 'bomb'){ player.bombs = Math.min(9, player.bombs + 1); playSfx(1200,0.06,'sine',0.08); }
+      if(pu.type === 'range'){ player.range = Math.min(9, player.range + 1); playSfx(800,0.06,'sine',0.08); }
+      if(pu.type === 'speed'){ player.speed = player.speed + 20; playSfx(1000,0.06,'triangle',0.08); }
+      delete powerups[key];
+      map[pr][pc] = 0;
+      score += 10;
+    }
+  }
+
+  // chain explosions damage
+  checkExplosionDamage();
+
+  // win condition
+  if(enemies.length === 0){
+    gameOver(true);
+  }
+
+  // update HUD
+  updateHUD();
+}
+
+/* ----------------- Draw ----------------- */
+function draw(){
+  // clear
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // background
+  ctx.fillStyle = '#082333';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // draw tiles
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const x = c*TILE, y = r*TILE;
+      if(map[r][c] === 1){
+        // solid wall
+        ctx.fillStyle = '#2b3b4a';
+        ctx.fillRect(x,y,TILE,TILE);
+        // inner highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.03)';
+        ctx.fillRect(x+4,y+4,TILE-8,TILE-8);
+      } else if(map[r][c] === 2){
+        // destructible
+        ctx.fillStyle = '#8b5a3c';
+        roundRect(ctx, x+4,y+4,TILE-8,TILE-8,6,true,false);
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.fillRect(x+8,y+8,TILE-16,TILE-16);
+      } else if(map[r][c] === 3){
+        // powerup tile (show underlying floor with icon)
+        ctx.fillStyle = '#133a45';
+        ctx.fillRect(x,y,TILE,TILE);
+        // draw icon if exists
+        const key = `${r},${c}`; const pu = powerups[key];
+        if(pu){
+          ctx.fillStyle = pu.type==='bomb' ? '#ffd86b' : pu.type==='range' ? '#9fd7ff' : '#9fffb1';
+          ctx.beginPath();
+          ctx.arc(x+TILE/2, y+TILE/2, TILE*0.18, 0, Math.PI*2);
+          ctx.fill();
+        }
+      } else {
+        // floor
+        ctx.fillStyle = '#0f2b36';
+        ctx.fillRect(x,y,TILE,TILE);
+      }
+    }
+  }
+
+  // bombs
+  bombs.forEach(b => {
+    const t = (b.explodesAt - performance.now()) / BOMB_TIMER;
+    const pulse = 1 + Math.sin((1-t)*10)*0.06;
+    ctx.save();
+    const bx = b.x - TILE*0.24, by = b.y - TILE*0.24, bw = TILE*0.48, bh = TILE*0.48;
+    ctx.translate(b.x,b.y);
+    ctx.scale(pulse,pulse);
+    ctx.translate(-b.x,-b.y);
+    // body
+    ctx.fillStyle = '#222';
+    roundRect(ctx, bx,by,bw,bh,6,true,false);
+    // fuse highlight
+    ctx.fillStyle = '#ff6b6b';
+    ctx.fillRect(b.x-3, b.y-bh*0.5, 6, 6);
+    ctx.restore();
+  });
+
+  // explosions
+  explosions.forEach(exp => {
+    exp.cells.forEach(cell => {
+      const x = cell.c * TILE, y = cell.r * TILE;
+      const phase = 1 - (exp.end - performance.now())/EXPLOSION_TIME;
+      ctx.fillStyle = `rgba(255,${Math.floor(200*phase+20)},0,${0.9*phase})`;
+      roundRect(ctx, x+4, y+4, TILE-8, TILE-8, 6, true, false);
+    });
+  });
+
+  // powerup floating icons already drawn in tile loop
+
+  // enemies
+  enemies.forEach(e => {
+    ctx.save();
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(e.x, e.y + e.h*0.4, e.w*0.5, e.h*0.25,0,0,Math.PI*2); ctx.fill();
+    // body
+    ctx.fillStyle = '#ff6b6b';
+    roundRect(ctx, e.x - e.w/2, e.y - e.h/2, e.w, e.h, 8, true, false);
+    ctx.restore();
+  });
+
+  // player
+  if(player.alive){
+    ctx.save();
+    ctx.fillStyle = '#ffd86b';
+    roundRect(ctx, player.x - player.w/2, player.y - player.h/2, player.w, player.h, 8, true, false);
+    // head highlight
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillRect(player.x - player.w*0.18, player.y - player.h*0.42, player.w*0.36, player.h*0.18);
+    ctx.restore();
+  }
+
+  // UI overlay
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(8,8,180,64);
+  ctx.fillStyle = '#fff';
+  ctx.font = '14px Inter, system-ui, Arial';
+  ctx.fillText('Score: ' + Math.floor(score), 18, 28);
+  ctx.fillText('Enemies: ' + enemies.length, 18, 48);
+}
+
+/* small helper for rounded rect */
+function roundRect(ctx,x,y,w,h,r,fill,stroke){
+  if(r===undefined) r=6;
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+
+/* ----------------- Game Loop ----------------- */
+function tick(now){
+  if(!running){ lastTime = now; return; }
+  if(paused){ lastTime = now; requestAnimationFrame(tick); return; }
+  const dt = Math.min(40, now - lastTime) / 1000;
+  lastTime = now;
+  update(dt);
+  draw();
+  gameLoopId = requestAnimationFrame(tick);
+}
+
+/* ----------------- Game Over / Win ----------------- */
+function gameOver(win){
+  running = false;
+  overlayEnd.style.display = 'flex';
+  if(win){
+    endTitle.textContent = 'Você venceu!';
+    endText.textContent = `Parabéns — todos inimigos foram derrotados! Pontuação: ${Math.floor(score)}.`;
+    playSfx(1400,0.5,'sine',0.12);
+  } else {
+    endTitle.textContent = 'Game Over';
+    endText.textContent = `Você foi derrotado. Pontuação: ${Math.floor(score)}.`;
+    playSfx(120,0.6,'sawtooth',0.12);
+  }
+}
+
+/* ----------------- Public Controls ----------------- */
+function startGame(extraEnemies=0){
+  overlayStart.style.display = 'none';
+  overlayEnd.style.display = 'none';
+  paused = false;
+  running = true;
+  resetGame(extraEnemies);
+  lastTime = performance.now();
+  if(gameLoopId) cancelAnimationFrame(gameLoopId);
+  gameLoopId = requestAnimationFrame(tick);
+}
+
+function pauseGame(){
+  paused = !paused;
+  btnPause.textContent = paused ? 'Retomar' : 'Pausar';
+}
+
+function resetToMenu(){
+  running = false;
+  overlayStart.style.display = 'flex';
+  overlayEnd.style.display = 'none';
+}
+
+/* ----------------- Initialization ----------------- */
+overlayStartBtn.addEventListener('click', () => startGame(0));
+overlayStart2Btn.addEventListener('click', () => startGame(2));
+btnStart.addEventListener('click', () => startGame(0));
+btnPause.addEventListener('click', pauseGame);
+btnReset.addEventListener('click', () => { resetGame(0); draw(); });
+btnMute.addEventListener('click', () => { muted = !muted; btnMute.textContent = muted ? 'Som: Off' : 'Som: On'; if(masterGain) masterGain.gain.value = muted ? 0 : 0.15; });
+endRestart.addEventListener('click', () => { startGame(0); });
+endMenu.addEventListener('click', resetToMenu);
+
+// start overlays visible
+overlayStart.style.display = 'flex';
+overlayEnd.style.display = 'none';
+
+// ensure keys object for space edge-detect
+keys._spaceDown = false;
+
+// Start with initial draw
+generateMap();
+player = newPlayer();
+spawnEnemies(maxEnemies);
+draw();
+updateHUD();
+
+/* ----------------- Extra: Make explosions check accessible to player & enemies every frame ----------------- */
+// check explosion damage each frame too (earlier used a setTimeout; we ensure repeated check)
+setInterval(() => {
+  if(!running) return;
+  checkExplosionDamage();
+}, 80);
+
+</script>
+</body>
+</html>
